@@ -131,6 +131,12 @@ We also fine-tune the LayoutLMv3 Chinese model on [EPHOIE](https://github.com/HC
   
 
 
+## Community contributions
+These are independent implementations by community members, built on the released checkpoints and Hugging Face `transformers`. They are maintained outside this repository.
+
+- **Continued pre-training** ([14H034160212/layoutlmv3-pretraining](https://github.com/14H034160212/layoutlmv3-pretraining)): the three pre-training objectives (MLM, MIM, WPA), written from the paper, for continuing pre-training of the released checkpoints on your own documents ([#1042](https://github.com/microsoft/unilm/issues/1042), [#1609](https://github.com/microsoft/unilm/issues/1609)).
+- **Whole pages longer than 512 tokens** ([long_documents](https://github.com/14H034160212/layoutlmv3-pretraining/tree/master/long_documents)): fine-tunes the released checkpoints on pages of up to 2,048 or 4,096 text tokens without extra pre-training. On long forms and invoices (VRDU, RealKIE), LayoutLMv3-base gains about 24 to 25 entity F1 points over cutting pages at 512 tokens ([#750](https://github.com/microsoft/unilm/issues/750), [#942](https://github.com/microsoft/unilm/issues/942)).
+
 ## Citation
 If you find LayoutLMv3 helpful, please cite us:
 ```
