@@ -131,6 +131,13 @@ We also fine-tune the LayoutLMv3 Chinese model on [EPHOIE](https://github.com/HC
   
 
 
+## Community contributions
+
+[Qiming Bao](https://github.com/14H034160212) developed and maintains these independent implementations using Hugging Face `transformers`. Please see [his repository](https://github.com/14H034160212/layoutlmv3-pretraining) for installation instructions, experiments, and support.
+
+- [Continued pre-training](https://github.com/14H034160212/layoutlmv3-pretraining) implements the three objectives described in the paper (MLM, MIM, and WPA) for continued pre-training of LayoutLMv3-base and LayoutLMv3-large on your own documents.
+- [Long-page fine-tuning](https://github.com/14H034160212/layoutlmv3-pretraining/tree/master/long_documents) shows how to fine-tune LayoutLMv3-base for token classification on individual pages with up to 4,096 text tokens, without additional pre-training.
+
 ## Citation
 If you find LayoutLMv3 helpful, please cite us:
 ```
