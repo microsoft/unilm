@@ -70,12 +70,13 @@ def evaluate(data_name, prompt_type, samples: list=None, file_path: str=None, ma
     col_means= np.array(score_mat).mean(axis=0)
     mean_score = list(np.round(col_means * 100, decimals=1))
 
+    prediction_index = 0
     result_json = {
         "num_samples": len(samples),
         "num_scores": len(scores),
         "timeout_samples": timeout_cnt,
-        "empty_samples": len([s for s in samples if not s['pred'][-1]]),
-        "acc": mean_score[0]
+        "empty_samples": sum(not sample['pred'][prediction_index] for sample in samples),
+        "acc": mean_score[prediction_index]
     }
 
     # each type score
@@ -84,7 +85,7 @@ def evaluate(data_name, prompt_type, samples: list=None, file_path: str=None, ma
         for sample in samples:
             if sample['type'] not in type_scores:
                 type_scores[sample['type']] = []
-            type_scores[sample['type']].append(sample['score'][-1])
+            type_scores[sample['type']].append(sample['score'][prediction_index])
         type_scores = {k: np.round(np.array(v).mean() * 100, decimals=1) for k, v in type_scores.items()}
         type_scores = {k: v for k, v in sorted(type_scores.items(), key=lambda item: item[0])}
         result_json['type_acc'] = type_scores
