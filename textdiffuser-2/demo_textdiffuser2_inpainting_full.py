@@ -1,6 +1,10 @@
 import os
 import re
 import zipfile
+from collections import OrderedDict
+from hashlib import sha256
+from threading import Lock
+from uuid import uuid4
 import torch
 import gradio as gr
 
@@ -57,22 +61,58 @@ unet = UNet2DConditionModel.from_pretrained(
 ).half().cuda()
 text_encoder.resize_token_embeddings(len(tokenizer))
 
-global_dict = {}
+MAX_GUESTS = 128
+MAX_REGIONS = 64
+MAX_TEXT_LENGTH = 256
+guests = OrderedDict()
+guests_lock = Lock()
+
+
+def get_guest(guest_id, create=False):
+    with guests_lock:
+        if guest_id in guests:
+            guests.move_to_end(guest_id)
+        elif create:
+            guest_id = uuid4().hex
+            if len(guests) >= MAX_GUESTS:
+                guests.popitem(last=False)
+            guests[guest_id] = {'state': 0, 'stack': [], 'image_id': None}
+        return guest_id, guests.get(guest_id)
+
+
+def load_canvas(path, point=None):
+    with Image.open(path) as source:
+        if source.width * source.height > 4096 * 4096:
+            raise gr.Error("Please choose an image of at most 16 megapixels.")
+        if point is not None:
+            if len(point) != 2 or not all(type(v) is int and 0 <= v < size for v, size in zip(point, source.size)):
+                raise gr.Error("Select a point inside the image.")
+            return source.resize((512, 512)), tuple(v * 512 // size for v, size in zip(point, source.size))
+        return source.resize((512, 512))
+
+
+def image_id(image):
+    return sha256(image.convert('RGB').tobytes()).digest()
+
+
 #### for interactive
 # stack = []
 # state = 0   
 font = ImageFont.truetype("./Arial.ttf", 20)
 
 def skip_fun(i, t, guest_id):
-    global_dict[guest_id]['state'] = 0
+    _, guest = get_guest(guest_id)
+    if guest:
+        guest['state'] = 0
     # global state
     # state = 0
 
 
 def exe_undo(i, orig_i, t, guest_id):
 
-    global_dict[guest_id]['stack'] = []
-    global_dict[guest_id]['state'] = 0
+    _, guest = get_guest(guest_id)
+    if guest:
+        guest.update(stack=[], state=0, image_id=None)
 
     return copy.deepcopy(orig_i)
 
@@ -81,21 +121,24 @@ def exe_redo(i, orig_i, t, guest_id):
 
     print('redo ',orig_i)
 
+    _, guest = get_guest(guest_id)
+    if not guest:
+        return orig_i
     if type(orig_i) == str:
-        orig_i = Image.open(orig_i)
+        orig_i = load_canvas(orig_i)
 
     # global state 
     # state = 0
-    global_dict[guest_id]['state'] = 0
+    guest['state'] = 0
 
-    if len(global_dict[guest_id]['stack']) > 0:
-        global_dict[guest_id]['stack'].pop()
+    if guest['stack']:
+        guest['stack'].pop()
 
     image = copy.deepcopy(orig_i)
     
     draw = ImageDraw.Draw(image)
 
-    for items in global_dict[guest_id]['stack']:
+    for items in guest['stack']:
         # print('now', items)
         text_position, t = items
         if len(text_position) == 2:
@@ -116,7 +159,7 @@ def exe_redo(i, orig_i, t, guest_id):
             draw.ellipse((leftUpPoint,rightDownPoint), fill='red')
             draw.rectangle((x0,y0,x1,y1), outline=(255, 0, 0) )
 
-    print('stack', global_dict[guest_id]['stack'])
+    guest['image_id'] = image_id(image)
     return image
 
 def get_pixels(i, orig_i, radio, t, guest_id, evt: gr.SelectData):  
@@ -124,78 +167,46 @@ def get_pixels(i, orig_i, radio, t, guest_id, evt: gr.SelectData):
     print('hi1 ', i)
     print('hi2 ', orig_i)
 
-    width, height = Image.open(i).size
-
-    # register
-    if guest_id == '-1': # register for the first time
-        seed = str(int(time.time()))
-        global_dict[str(seed)] = {
-            'state': 0,
-            'stack': [],
-            'image_id': [list(Image.open(i).resize((512,512)).getdata())] # an image has been recorded
-        }
-        guest_id = str(seed)
-    else:
-        seed = guest_id
-
-    if type(i) == str:
-        i = Image.open(i)
-        i = i.resize((512,512))
-
-    images = global_dict[str(seed)]['image_id']
-    flag = False
-    for image in images:
-        if image == list(i.getdata()):
-            print('find it')
-            flag = True
-            break
-    
-    if not flag:
-        global_dict[str(seed)]['image_id'] = [list(i.getdata())]
-        global_dict[str(seed)]['stack'] = []
-        global_dict[str(seed)]['state'] = 0
+    if len(t) > MAX_TEXT_LENGTH:
+        raise gr.Error(f"Use at most {MAX_TEXT_LENGTH} characters per region.")
+    i, text_position = load_canvas(i, evt.index)
+    guest_id, guest = get_guest(guest_id, create=True)
+    if orig_i is None or guest['image_id'] != image_id(i):
+        guest.update(stack=[], state=0)
         orig_i = i
     else:
+        orig_i = load_canvas(orig_i)
+    if guest['state'] == 0 and len(guest['stack']) >= MAX_REGIONS:
+        raise gr.Error(f"Use at most {MAX_REGIONS} regions. Remove a region before adding another.")
 
-        if orig_i is not None: 
-            orig_i = Image.open(orig_i)
-            orig_i = orig_i.resize((512,512))
-        else: 
-            orig_i = i 
-            global_dict[guest_id]['stack'] = []
-            global_dict[guest_id]['state'] = 0
-
-    text_position = evt.index
 
     print('hello ', text_position)
 
     if radio == 'Two Points':
 
-        if global_dict[guest_id]['state'] == 0:
-            global_dict[guest_id]['stack'].append(
+        if guest['state'] == 0:
+            guest['stack'].append(
                 (text_position, t)
             )
-            print(text_position, global_dict[guest_id]['stack'])
-            global_dict[guest_id]['state'] = 1
+            print(text_position, guest['stack'])
+            guest['state'] = 1
         else:
             
-            (_, t) = global_dict[guest_id]['stack'].pop()
+            (_, t) = guest['stack'].pop()
             x, y = _
-            global_dict[guest_id]['stack'].append(
+            guest['stack'].append(
                 ((x,y,text_position[0],text_position[1]), t)
             )
-            global_dict[guest_id]['state'] = 0
+            guest['state'] = 0
 
         image = copy.deepcopy(orig_i) 
         draw = ImageDraw.Draw(image)
 
-        for items in global_dict[guest_id]['stack']:
+        for items in guest['stack']:
             text_position, t = items
             if len(text_position) == 2:
                 x, y = text_position
 
-                x = int(512 * x / width)
-                y = int(512 * y / height)
 
                 text_color = (255, 0, 0)  
                 draw.text((x+2, y), t, font=font, fill=text_color)
@@ -206,10 +217,6 @@ def get_pixels(i, orig_i, radio, t, guest_id, evt: gr.SelectData):
             elif len(text_position) == 4:
                 x0, y0, x1, y1 = text_position
 
-                x0 = int(512 * x0 / width)
-                x1 = int(512 * x1 / width)
-                y0 = int(512 * y0 / height)
-                y1 = int(512 * y1 / height)
 
                 text_color = (255, 0, 0)  
                 draw.text((x0+2, y0), t, font=font, fill=text_color)
@@ -221,44 +228,42 @@ def get_pixels(i, orig_i, radio, t, guest_id, evt: gr.SelectData):
 
     elif radio == 'Four Points':
 
-        if global_dict[guest_id]['state'] == 0:
-            global_dict[guest_id]['stack'].append(
+        if guest['state'] == 0:
+            guest['stack'].append(
                 (text_position, t)
             )
-            print(text_position, global_dict[guest_id]['stack'])
-            global_dict[guest_id]['state'] = 1
-        elif global_dict[guest_id]['state'] == 1:
-            (_, t) = global_dict[guest_id]['stack'].pop()
+            print(text_position, guest['stack'])
+            guest['state'] = 1
+        elif guest['state'] == 1:
+            (_, t) = guest['stack'].pop()
             x, y = _
-            global_dict[guest_id]['stack'].append(
+            guest['stack'].append(
                 ((x,y,text_position[0],text_position[1]), t)
             )
-            global_dict[guest_id]['state'] = 2
-        elif global_dict[guest_id]['state'] == 2:
-            (_, t) = global_dict[guest_id]['stack'].pop()
+            guest['state'] = 2
+        elif guest['state'] == 2:
+            (_, t) = guest['stack'].pop()
             x0, y0, x1, y1 = _
-            global_dict[guest_id]['stack'].append(
+            guest['stack'].append(
                 ((x0, y0, x1, y1,text_position[0],text_position[1]), t)
             )
-            global_dict[guest_id]['state'] = 3
-        elif global_dict[guest_id]['state'] == 3:
-            (_, t) = global_dict[guest_id]['stack'].pop()
+            guest['state'] = 3
+        elif guest['state'] == 3:
+            (_, t) = guest['stack'].pop()
             x0, y0, x1, y1, x2, y2 = _
-            global_dict[guest_id]['stack'].append(
+            guest['stack'].append(
                 ((x0, y0, x1, y1, x2, y2,text_position[0],text_position[1]), t)
             )
-            global_dict[guest_id]['state'] = 0
+            guest['state'] = 0
 
         image = copy.deepcopy(orig_i) 
         draw = ImageDraw.Draw(image)
 
-        for items in global_dict[guest_id]['stack']:
+        for items in guest['stack']:
             text_position, t = items
             if len(text_position) == 2:
                 x, y = text_position
 
-                x = int(512 * x / width)
-                y = int(512 * y / height)
 
                 text_color = (255, 0, 0)  
                 draw.text((x+2, y), t, font=font, fill=text_color)
@@ -299,11 +304,10 @@ def get_pixels(i, orig_i, radio, t, guest_id, evt: gr.SelectData):
                 draw.line(((x3,y3),(x0,y0)), fill=(255, 0, 0) )
 
 
-    print('stack', global_dict[guest_id]['stack'])
+    print('stack', guest['stack'])
 
-    global_dict[str(seed)]['image_id'].append(list(image.getdata()))
-
-    return image, orig_i, seed
+    guest['image_id'] = image_id(image)
+    return image, orig_i, guest_id
 
 
 font_layout = ImageFont.truetype('./Arial.ttf', 16)
@@ -366,7 +370,8 @@ def text_to_image(guest_id, i, orig_i, prompt,keywords,positive_prompt,radio,sli
             prompt = tokenizer.encode(user_prompt)
             layout_image = None
         else:
-            if guest_id not in global_dict or len(global_dict[guest_id]['stack']) == 0:
+            _, guest = get_guest(guest_id)
+            if not guest or not guest['stack']:
 
                 if len(keywords.strip()) == 0:
                     template = f'Given a prompt that will be used to generate an image, plan the layout of visual text for the image. The size of the image is 128x128. Therefore, all properties of the positions should not exceed 128, including the coordinates of top, left, right, and bottom. All keywords are included in the caption. You dont need to specify the details of font styles. At each line, the format should be keyword left, top, right, bottom. So let us begin. Prompt: {user_prompt}'
@@ -453,7 +458,7 @@ def text_to_image(guest_id, i, orig_i, prompt,keywords,positive_prompt,radio,sli
                 image_mask = Image.new('L', (512,512), 0)
                 draw = ImageDraw.Draw(image_mask)
 
-                for items in global_dict[guest_id]['stack']:
+                for items in guest['stack']:
                     position, text = items
 
                     # feature_mask
