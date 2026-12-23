@@ -32,36 +32,11 @@ TextDiffuser generates images with visually appealing text that is coherent with
 - __[2023.05.26]__: Upload the inference code and checkpoint.
 - __[2023.05.19]__: The paper is available at [link](https://arxiv.org/pdf/2305.10855.pdf).
 
-## :hammer_and_wrench: Installation
+## Historical environment
 
-Clone this repo: 
-```
-git clone github_path_to/TextDiffuser
-cd TextDiffuser
-```
+The [original requirements](https://github.com/microsoft/unilm/blob/ffe664034755ad65fdc2942f78caaf4635ce5ac2/textdiffuser/requirements.txt) are preserved for reproducibility. They include dependencies with known vulnerabilities and are no longer maintained for new installations.
 
-Build up a new environment and install packages as follows:
-```
-conda create -n textdiffuser python=3.8
-conda activate textdiffuser
-pip install -r requirements.txt
-```
-
-Meanwhile, please install torch and torchvision that matches the version of system and cuda (refer to this [link](https://download.pytorch.org/whl/torch_stable.html)). 
-
-
-Install Hugging Face Diffuser and replace some files:
-```
-git clone https://github.com/JingyeChen/diffusers
-cp ./assets/files/scheduling_ddpm.py ./diffusers/src/diffusers/schedulers/scheduling_ddpm.py
-cp ./assets/files/unet_2d_condition.py ./diffusers/src/diffusers/models/unet_2d_condition.py
-cp ./assets/files/modeling_utils.py ./diffusers/src/diffusers/models/modeling_utils.py
-cd diffusers && pip install -e .
-```
-
-Besides, a font file is needed for layout generation. Please put your font in ```assets/font/```. We recommend to use ```Arial.ttf```.
-
-
+Layout generation requires a font file in `assets/font/`, such as `Arial.ttf`.
 
 ## :floppy_disk: Checkpoint
 
